@@ -38,7 +38,8 @@ from cron.jobs_invariants import _validate_job_mode_invariants, validate_pause_o
 from cron.jobs_tristate import normalize_catch_up as _normalize_catch_up, normalize_wrap_response
 from cron.jobs_model_pin import _main_model_pin
 from cron.jobs_normalize import (
-    _normalize_base_url, _normalize_context_from, _normalize_failure_deliver, _normalize_job_optional_text,
+    _normalize_base_url, _normalize_context_from, _normalize_failure_deliver, _normalize_job_kind,
+    _normalize_job_optional_text,
 )
 from cron import jobs_time
 from cron.scheduler_ownership import _claim_owner_is_dead
@@ -1742,6 +1743,7 @@ _CREATE_FIELD_NORMALIZERS: dict[str, Callable[[Any], Any]] = {
     "jitter_seconds": jobs_time.normalize_jitter_seconds,
     "catch_up": _normalize_catch_up,
     "wrap_response": normalize_wrap_response,
+    "kind": _normalize_job_kind,
 }
 _UPDATE_FIELD_NORMALIZERS: dict[str, Callable[[Any], Any]] = {
     # [] is an explicit zero-tool allowlist and must survive the update path as [] too (#82010).
@@ -1758,6 +1760,7 @@ _UPDATE_FIELD_NORMALIZERS: dict[str, Callable[[Any], Any]] = {
     "jitter_seconds": jobs_time.normalize_jitter_seconds,
     "catch_up": _normalize_catch_up,
     "wrap_response": normalize_wrap_response,
+    "kind": _normalize_job_kind,
 }
 
 
@@ -1814,6 +1817,7 @@ def create_job(
     grace_minutes: Optional[int] = None,
     jitter_seconds: Optional[int] = None,
     wrap_response: Optional[bool] = None,
+    kind: Optional[str] = None,
     _paused_draft: Optional[dict[str, str]] = None,
 ) -> dict[str, Any]:
     """Create a new cron job and return the stored record.
@@ -1916,7 +1920,7 @@ def create_job(
         ("failure_deliver", f["failure_deliver"]), ("interpreter", f["interpreter"]),
         ("timezone", f["timezone"]), ("grace_minutes", f["grace_minutes"]),
         ("jitter_seconds", f["jitter_seconds"]), ("catch_up", f["catch_up"]), ("wrap_response", f["wrap_response"]),
-        ("paused_draft", _paused_draft),
+        ("kind", f.get("kind")), ("paused_draft", _paused_draft),
     ):
         if value is not None:
             job[key] = value
@@ -2124,6 +2128,11 @@ def update_job(job_id: str, updates: dict[str, Any]) -> Optional[dict[str, Any]]
             jobs_time.prune_inherited_knobs(updated)
         if "jitter_seconds" in updates:
             jobs_time.prune_inherited_knobs(updated)
+        if "kind" in updates and updates.get("kind") is None:
+            # Clearing the marker (or an unknown kind, normalized to None) must
+            # remove the stored key — the merge above would otherwise keep the
+            # stale value under a None update.
+            updated.pop("kind", None)
         if "schedule" in updates:
             _apply_schedule_update(updated, updates, job_id)
             # next_run_at now follows the new schedule; a stale quota_hold_until would only shield

@@ -33,3 +33,18 @@ def _normalize_failure_deliver(value: Any) -> Optional[str]:
     if isinstance(value, (list, tuple)):
         return ",".join(str(p).strip() for p in value if str(p).strip()) or None
     return _normalize_job_optional_text(value)
+
+
+# Job kinds: "proactive" marks the runtime-seeded proactivity jobs whose
+# results arrive as [PROACTIVE HANDOFF] developer messages (cron/scheduler_-
+# prompt.py, agent/AGENTS.md § Proactivity). Anything else is unmarked —
+# unknown kinds are dropped, never stored.
+JOB_KINDS = frozenset({"proactive"})
+
+
+def _normalize_job_kind(value: Any) -> Optional[str]:
+    """Only allowlisted job kinds persist; unknown/missing → None (unmarked)."""
+    if not isinstance(value, str):
+        return None
+    kind = value.strip().lower()
+    return kind if kind in JOB_KINDS else None

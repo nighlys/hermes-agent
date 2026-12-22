@@ -1460,7 +1460,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
             "enabled": True,
             "keep": 2,  # retain last N regular snapshots
         },
-    },
+    }, "proactivity": {"quiet_after_minutes": 120, "enabled": False, "quiet_nudge_enabled": False, "scheduled_enabled": False, "scheduled_times": ["08:00", "13:00", "19:00"], "interests": [], "quiet_hours": [], "style": "", "allow_without_asking": []},
     # IANA timezone (e.g. "Asia/Kolkata", "America/New_York"). Empty = server-local time.
     "timezone": "",
 

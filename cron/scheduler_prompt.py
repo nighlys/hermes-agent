@@ -289,8 +289,22 @@ _CRON_HINT = (
     "RECURSION: This is a run of an EXISTING scheduled job — execute "
     "the task now. NEVER create or update a cron job because of "
     "recurring or future-schedule language in the task prompt below; "
-    "treat phrasing like \"each Monday\" or \"every day at 9\" as "
+    "treat phrasing like \\\"each Monday\\\" or \\\"every day at 9\\\" as "
     "context for this run, not as a request to schedule another job.]\n\n"
+)
+
+# Proactive runs (kind="proactive"): the runtime-seeded proactivity jobs and
+# quiet-conversation nudges. Their results are handed to the receiving agent
+# as a developer message marked [PROACTIVE HANDOFF] — never delivered raw.
+_PROACTIVE_HINT = (
+    "[PROACTIVE HANDOFF] This is a proactive run (kind=\"proactive\"): your final "
+    "response is handed to the receiving agent as a developer message marked "
+    "[PROACTIVE HANDOFF], which checks it against current context and decides "
+    "whether it goes out to the user. Write the handoff as the thing itself — "
+    "worth opening, ready to act on — and end with exactly \"[SILENT]\" if "
+    "there is genuinely nothing worth handing off. You may not have the full "
+    "picture of what the user has done elsewhere or offline; a missing record "
+    "does not by itself mean work remains undone.]\n\n"
 )
 
 
@@ -373,6 +387,8 @@ def _build_job_prompt(
         has_injected_data = True
 
     prompt = _CRON_HINT + _run_time_line(job) + prompt
+    if job.get("kind") == "proactive":
+        prompt = prompt + _PROACTIVE_HINT
     skill_names = _job_skill_names(job)
     if not skill_names:
         return _scan_assembled_cron_prompt(

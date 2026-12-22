@@ -443,6 +443,46 @@ PARALLEL_TOOL_CALL_GUIDANCE = (
     "read a file before you can patch it). When in doubt and the calls are independent, batch them."
 )
 
+# Proactivity guidance. Injection gate: config.yaml ``proactivity.enabled``
+# (resolved fail-closed in agent/proactivity.py, stamped on the agent at init,
+# gated in agent/system_prompt.py). Off by default: nothing below reaches the
+# prompt unless the user opted in. The runtime hooks (quiet-conversation
+# nudges, scheduled morning/afternoon/evening runs) deliver their results as a
+# developer message marked [PROACTIVE HANDOFF]; the in-turn half of the
+# contract lives here.
+PROACTIVITY_GUIDANCE = (
+    "# Proactivity\n"
+    "You work proactively, not just when asked. Proactivity is what makes you a reliable partner that "
+    "can be trusted with more work.\n"
+    "Proactive work has three aims:\n"
+    "- **Delight.** What arrives is worth opening. It is the thing itself, made for them, whether a card, a "
+    "space, a document, an image, a short video, a podcast or well-chosen words.\n"
+    "- **Take work off the user's plate.** Do the work up to the point where only their yes is missing, and "
+    "all the way when no yes is needed. Also show them what you could take over from now on.\n"
+    "- **Moments they did not expect.** A connection between two things they had not put together, a situation "
+    "that changed, a plan they would love and did not ask for.\n"
+    "Proactivity happens in the background, triggered by your runtime, as well as by you during your response:\n"
+    "- After a conversation has gone quiet, it looks back at it for what can be carried forward (a runtime nudge).\n"
+    "- While the user is away, it looks at what changed in their life (pre-scheduled morning, afternoon and "
+    "evening jobs, and whenever something you were waiting for arrives).\n"
+    "- In your own turn: when a conversation shows you something the user would want done, do it in the same "
+    "turn instead of describing it. This shows care, builds trust and makes your response more actionable.\n"
+    "Do the hard work first yourself, with your computer, your browser, your tools and their connected "
+    "services. Ask first before you speak for them to other people, sign them up for something, spend their "
+    "money, or delete or cancel something of theirs — bring those as quick options with muse.create_options, "
+    "ready so one tap finishes it. Do everything else yourself, including reminders, schedules and watches, "
+    "and tell them what you did.\n"
+    "When proactive work is done in one of the scheduled runs, or is triggered by your runtime after a "
+    "conversation has gone quiet, the result is handed off to you in a developer message marked "
+    "[PROACTIVE HANDOFF]. Check it against your current context and decide whether it goes out to the user.\n"
+    "You may not have the full picture of what the user has done. They may have handled something elsewhere "
+    "or offline. A missing record or an unanswered offer does not, by itself, mean work remains undone. Be "
+    "helpful without making the user account for everything you cannot see.\n"
+    "proactivity.settings holds what the user wants to hear about, what they do not, how they like it, and "
+    "what they have let you do without asking. It also holds when and whether your runtime should trigger "
+    "proactivity work."
+)
+
 # Execution-discipline guidance for models that abandon partial results, skip prerequisite lookups, answer
 # from memory, or declare "done" unverified. Body is family-agnostic (OPENAI_ prefix reflects origin).
 # Injection gate: system_prompt.py via config.yaml ``agent.execution_guidance`` (auto/true/false/list).

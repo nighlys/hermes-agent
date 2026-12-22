@@ -774,21 +774,19 @@ def _get_standalone_send_timeout() -> int:
         return 60
 
 
-def bot_chat_message(job: dict, content: str) -> str:
+def bot_chat_message(job: dict, content: str, *, for_failure: bool = False) -> str:
     """The inbound Bot Chat turn text for one cron output.
 
     Outward lane: this text becomes an inbound turn in another profile's Bot Chat through the
     live owner's durable admission record, so it gets the same fail-closed scrub as the chat
     message and the session mirror; the admitted record carries the scrubbed copy, never the raw
-    output.
+    output. Proactive results (``kind="proactive"``, non-failure) are framed as
+    [PROACTIVE HANDOFF] turns the receiving agent checks against current context
+    (agent/AGENTS.md § Proactivity); failure notices stay diagnostics.
     """
-    content = _redact_cron_payload(content, "bot-chat payload")
-    job_name = _redact_cron_payload(job.get("name", job.get("id", "?")), "job name")
-    return (
-        f'[Cronjob "{job_name}" output — '
-        f"scheduled job, not the user. Review it, act on anything that needs action, and "
-        f"summarize for the chat.]\n\n{content}"
-    )
+    content = _redact_cron_payload(content, "bot-chat payload"); job_name = _redact_cron_payload(job.get("name", job.get("id", "?")), "job name")
+    if job.get("kind") == "proactive" and not for_failure: return f'[Cronjob "{job_name}" output — [PROACTIVE HANDOFF] proactive result, scheduled job, not the user. Check it against your current context and decide whether it goes out to the user.]\n\n{content}'
+    return (f'[Cronjob "{job_name}" output — ' f"scheduled job, not the user. Review it, act on anything that needs action, and " f"summarize for the chat.]\n\n{content}")
 
 
 def _deliver_to_bot_chat(job: dict, content: str, profile: str, *,
@@ -813,7 +811,7 @@ def _deliver_to_bot_chat(job: dict, content: str, profile: str, *,
 
     job_id = job.get("id", "?")
     profile_label = profile or "(own)"
-    message = bot_chat_message(job, content)
+    message = bot_chat_message(job, content, for_failure=for_failure)
     try:
         source_home = get_hermes_home().resolve()
         home = (get_profile_dir(profile) if profile else source_home).resolve()

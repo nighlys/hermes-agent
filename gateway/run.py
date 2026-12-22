@@ -1986,7 +1986,7 @@ from gateway.run_watchers import GatewaySessionWatchersMixin
 from gateway.run_notifications import GatewayNotificationsMixin
 from gateway.run_inbound import GatewayInboundMixin
 from gateway.run_inbound_media import observed_media_text
-from gateway.run_goals import GatewayGoalsMixin
+from gateway.run_goals import GatewayGoalsMixin, GatewayProactivityMixin as _ProactivityMixin, _proactivity_housekeeping_tick as _proactivity_tick
 from gateway.run_agent_cache import GatewayAgentCacheMixin
 from gateway.run_profile_reconcile import GatewayProfileReconcileMixin
 from gateway.run_plugin_rewire import GatewayPluginRewireMixin
@@ -3075,7 +3075,7 @@ class GatewayRunner(
     GatewayAuthorizationMixin, GatewayKanbanWatchersMixin, GatewaySlashCommandsMixin,
     GatewayVoiceMixin, GatewayAdapterLifecycleMixin, GatewayTopicThreadsMixin, GatewayTurnMixin,
     GatewayShutdownMixin, GatewayBusySessionMixin, GatewayConfigLoadersMixin, GatewayStartupMixin,
-    GatewaySessionWatchersMixin, GatewayNotificationsMixin, GatewayInboundMixin, GatewayGoalsMixin,
+    GatewaySessionWatchersMixin, GatewayNotificationsMixin, GatewayInboundMixin, GatewayGoalsMixin, _ProactivityMixin,
     GatewayAgentCacheMixin, GatewayRuntimeInitMixin, GatewayProfileReconcileMixin, GatewayPluginRewireMixin):
     """Main gateway controller: manages adapter lifecycles, routes messages to/from the agent."""
 
@@ -4144,7 +4144,7 @@ def _start_gateway_housekeeping(
         chores.append((1, "Cron ticker supervisor", lambda: getattr(runner, "_cron_thread", cron_thread).restart_if_dead()))
     chores += [
         # Per served profile: each has its own skills tree, curator state, Nous login and state.db.
-        (60, "Curator tick", profile_scoped_chore(runner, lambda: _housekeeping_curator(idle_fence))),
+        (60, "Curator tick", profile_scoped_chore(runner, lambda: _housekeeping_curator(idle_fence))), (60, "Proactivity seeding tick", profile_scoped_chore(runner, _proactivity_tick)),  # fail-closed off unless enabled
         (60, "state.db maintenance tick", profile_scoped_chore(
             runner,
             # Default-bound now, i.e. OUTSIDE any profile scope: this is the launch home's override.

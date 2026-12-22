@@ -155,7 +155,7 @@ def _dispose(path: Path, record: dict) -> bool:
             return False
         try:
             receipt = deliver_to_live_owner(
-                home, owner, bot_chat_message(record.get("job") or {}, record["content"]),
+                home, owner, bot_chat_message(record.get("job") or {}, record["content"], for_failure=for_failure),
                 delivery_id=record["id"], notification_category="diagnostic" if for_failure else "result")
         except Exception as exc:
             # The door is idempotent per id (a replay returns the existing receipt), so the
