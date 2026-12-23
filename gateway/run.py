@@ -1986,7 +1986,8 @@ from gateway.run_watchers import GatewaySessionWatchersMixin
 from gateway.run_notifications import GatewayNotificationsMixin
 from gateway.run_inbound import GatewayInboundMixin
 from gateway.run_inbound_media import observed_media_text
-from gateway.run_goals import GatewayGoalsMixin, GatewayProactivityMixin as _ProactivityMixin, _proactivity_housekeeping_tick as _proactivity_tick
+from gateway.run_goals import GatewayGoalsMixin
+from gateway.run_proactivity import GatewayProactivityMixin as _ProactivityMixin, _proactivity_housekeeping_tick as _proactivity_tick
 from gateway.run_agent_cache import GatewayAgentCacheMixin
 from gateway.run_profile_reconcile import GatewayProfileReconcileMixin
 from gateway.run_plugin_rewire import GatewayPluginRewireMixin
