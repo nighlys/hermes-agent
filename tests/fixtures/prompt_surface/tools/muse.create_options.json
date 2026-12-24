@@ -1,0 +1,26 @@
+{
+  "description": "Present quick one-tap options when proactive work needs the user's yes before it can finish — speaking for them to other people, signing them up for something, spending their money, or deleting/cancelling something of theirs. Put the recommended option FIRST (the UI marks it). 2-4 options; the user taps one and the answer returns as this tool's result — then act on it in the same turn. Do the hard work before calling: the options are the finish line, not the starting point. For open-ended questions or decisions with more than a yes/no shape, use clarify instead.",
+  "name": "muse.create_options",
+  "parameters": {
+    "properties": {
+      "options": {
+        "description": "Tappable options, recommended first. Each entry is the exact action label the user confirms (e.g. 'Send it', 'Not now').",
+        "items": {
+          "type": "string"
+        },
+        "maxItems": 4,
+        "minItems": 2,
+        "type": "array"
+      },
+      "prompt": {
+        "description": "The approval question, in the user's words. One short sentence.",
+        "type": "string"
+      }
+    },
+    "required": [
+      "prompt",
+      "options"
+    ],
+    "type": "object"
+  }
+}

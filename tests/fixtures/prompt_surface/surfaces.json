@@ -2,10 +2,10 @@
   "cli-code.claude": {
     "prompt_tokens": {
       "context": 134,
-      "stable": 1836,
+      "stable": 2060,
       "volatile": 1246
     },
-    "tool_tokens": 10457,
+    "tool_tokens": 10726,
     "tools": [
       "browser_cdp",
       "browser_dialog",
@@ -15,6 +15,7 @@
       "execute_code",
       "manage_connections",
       "memory",
+      "muse.create_options",
       "patch",
       "read_file",
       "search_files",
@@ -34,10 +35,10 @@
   "cli.claude": {
     "prompt_tokens": {
       "context": 0,
-      "stable": 1225,
+      "stable": 1449,
       "volatile": 1246
     },
-    "tool_tokens": 10457,
+    "tool_tokens": 10726,
     "tools": [
       "browser_cdp",
       "browser_dialog",
@@ -47,6 +48,7 @@
       "execute_code",
       "manage_connections",
       "memory",
+      "muse.create_options",
       "patch",
       "read_file",
       "search_files",
@@ -66,10 +68,10 @@
   "cli.gemini": {
     "prompt_tokens": {
       "context": 0,
-      "stable": 1646,
+      "stable": 1871,
       "volatile": 1245
     },
-    "tool_tokens": 10457,
+    "tool_tokens": 10726,
     "tools": [
       "browser_cdp",
       "browser_dialog",
@@ -79,6 +81,7 @@
       "execute_code",
       "manage_connections",
       "memory",
+      "muse.create_options",
       "patch",
       "read_file",
       "search_files",
@@ -98,10 +101,10 @@
   "cli.gpt": {
     "prompt_tokens": {
       "context": 0,
-      "stable": 2420,
+      "stable": 2644,
       "volatile": 1243
     },
-    "tool_tokens": 10538,
+    "tool_tokens": 10806,
     "tools": [
       "browser_cdp",
       "browser_dialog",
@@ -111,6 +114,7 @@
       "execute_code",
       "manage_connections",
       "memory",
+      "muse.create_options",
       "patch",
       "read_file",
       "search_files",
@@ -130,10 +134,10 @@
   "cli.hermes": {
     "prompt_tokens": {
       "context": 0,
-      "stable": 1225,
+      "stable": 1449,
       "volatile": 1246
     },
-    "tool_tokens": 10457,
+    "tool_tokens": 10726,
     "tools": [
       "browser_cdp",
       "browser_dialog",
@@ -143,6 +147,7 @@
       "execute_code",
       "manage_connections",
       "memory",
+      "muse.create_options",
       "patch",
       "read_file",
       "search_files",
@@ -165,7 +170,7 @@
       "stable": 1018,
       "volatile": 1247
     },
-    "tool_tokens": 10457,
+    "tool_tokens": 10726,
     "tools": [
       "browser_cdp",
       "browser_dialog",
@@ -175,6 +180,7 @@
       "execute_code",
       "manage_connections",
       "memory",
+      "muse.create_options",
       "patch",
       "read_file",
       "search_files",
@@ -194,10 +200,10 @@
   "desktop.claude": {
     "prompt_tokens": {
       "context": 0,
-      "stable": 1532,
+      "stable": 1756,
       "volatile": 1247
     },
-    "tool_tokens": 11113,
+    "tool_tokens": 11382,
     "tools": [
       "browser_cdp",
       "browser_dialog",
@@ -207,6 +213,7 @@
       "execute_code",
       "manage_connections",
       "memory",
+      "muse.create_options",
       "patch",
       "react_to_message",
       "read_file",
@@ -227,10 +234,10 @@
   "discord.claude": {
     "prompt_tokens": {
       "context": 0,
-      "stable": 1244,
+      "stable": 1469,
       "volatile": 1247
     },
-    "tool_tokens": 10457,
+    "tool_tokens": 10726,
     "tools": [
       "browser_cdp",
       "browser_dialog",
@@ -240,6 +247,7 @@
       "execute_code",
       "manage_connections",
       "memory",
+      "muse.create_options",
       "patch",
       "read_file",
       "search_files",
@@ -259,10 +267,10 @@
   "telegram.claude": {
     "prompt_tokens": {
       "context": 0,
-      "stable": 1330,
+      "stable": 1555,
       "volatile": 1248
     },
-    "tool_tokens": 10457,
+    "tool_tokens": 10726,
     "tools": [
       "browser_cdp",
       "browser_dialog",
@@ -272,6 +280,7 @@
       "execute_code",
       "manage_connections",
       "memory",
+      "muse.create_options",
       "patch",
       "read_file",
       "search_files",
