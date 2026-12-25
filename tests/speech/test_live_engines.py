@@ -572,3 +572,36 @@ def test_a_status_probe_does_not_warn_per_poll_about_a_missing_sign_in(openai_cr
         live.gpt_live_status({})
     assert [r for r in caplog.records if r.levelno >= logging.WARNING
             and "sign-in is unavailable (OSError)" in r.getMessage()]
+
+
+def test_chained_and_auto_session_requests_resolve_instead_of_400ing(keys, vendor, monkeypatch):
+    """Regression (phone app): clients POST the *resolved* mode to the session endpoint.
+    ``chained`` (and ``auto`` landing on chained) must answer with a chained session
+    payload — no vendor transport — instead of ``unknown live voice engine``."""
+    from speech.voice.live_engines import release_live_session
+
+    keys.available = set()  # no live credential anywhere -> auto resolves to chained
+    _use_config(monkeypatch, {"voice_chat_mode": "chained"})
+
+    result = create_live_session(LiveSessionRequest(engine="chained"))
+    assert result["engine"] == "chained"
+    assert result["mode"] == "chained"
+    assert result["requested"] == "chained"
+    assert "transport" not in result and "token" not in result
+
+    result = create_live_session(LiveSessionRequest(engine="auto"))
+    assert result["engine"] == "chained" and result["requested"] == "auto"
+
+    # auto with a credential mounts that engine (same order as status).
+    keys.available = {"gemini-live"}
+    _use_config(monkeypatch, {"voice_chat_mode": "auto"})
+    result = create_live_session(LiveSessionRequest(engine="auto"))
+    assert result["engine"] == "gemini-live" and result["requested"] == "auto"
+    assert result["token"].endswith("ephemeral-google") and "gemini-live" in vendor
+
+    # Unknown names are still errors, and releasing a chained session is a no-op.
+    with pytest.raises(ValueError, match="unknown live voice engine"):
+        create_live_session(LiveSessionRequest(engine="bogus-engine"))
+    assert release_live_session("chained", "x")["outcome"] == live.RELEASE_UNKNOWN
+    with pytest.raises(ValueError, match="unknown live voice engine"):
+        release_live_session("bogus", "x")

@@ -136,14 +136,52 @@ def resolve_voice_live_status(voice: Optional[dict[str, Any]] = None) -> dict[st
 def create_live_session(req: LiveSessionRequest) -> dict[str, Any]:
     """Open a vendor session for ``req.engine`` under the current profile scope.
 
+    ``auto`` and ``chained`` are resolved first (same selection the status
+    endpoint reports): ``auto`` mounts its first available engine, and when the
+    resolution lands on ``chained`` there is no vendor session to open — the
+    answer is ``{"engine": "chained", ...}`` with no transport/grant fields, so
+    the client falls back to the chained STT→turn→TTS loop instead of failing
+    the call with a 400 (observed on the phone app: it POSTs the *resolved*
+    mode, which is ``chained`` whenever no live credential resolves).
+
     Every engine's answer carries ``greeting``: the line the renderer has the voice say once the
     call connects (``""`` when ``voice.greeting`` is off). Raises ``ValueError`` for an unknown
     engine or a missing credential, ``RuntimeError`` when the vendor refuses.
     """
-    engine = LIVE_ENGINES.get(normalize_voice_chat_mode(req.engine) or "")
+    voice = voice_section()
+    raw = str(req.engine or "").strip()
+    requested = normalize_voice_chat_mode(raw)
+    if requested in (AUTO_MODE, CHAINED_MODE) or not raw:
+        status = resolve_voice_live_status(voice)
+        resolved = status.get("mode") or CHAINED_MODE
+        if resolved == CHAINED_MODE:
+            return {
+                "engine": CHAINED_MODE,
+                "requested": requested or AUTO_MODE,
+                "mode": CHAINED_MODE,
+                "greeting": greeting_text(voice),
+            }
+        engine = LIVE_ENGINES.get(resolved)
+        if engine is None:  # defensive: status only ever resolves to a known row
+            raise ValueError(f"unknown live voice engine: {req.engine!r}")
+        resolved_req = LiveSessionRequest(
+            engine=resolved,
+            sdp=req.sdp,
+            history=req.history,
+            model=req.model,
+            voice=req.voice,
+            resume_handle=req.resume_handle,
+            no_search=req.no_search,
+        )
+        return {
+            **engine.create_session(resolved_req, voice),
+            "engine": engine.mode,
+            "requested": requested or AUTO_MODE,
+            "greeting": greeting_text(voice),
+        }
+    engine = LIVE_ENGINES.get(requested)
     if engine is None:
         raise ValueError(f"unknown live voice engine: {req.engine!r}")
-    voice = voice_section()
     return {**engine.create_session(req, voice), "engine": engine.mode, "greeting": greeting_text(voice)}
 
 
@@ -151,7 +189,11 @@ def release_live_session(engine: str, release_id: str) -> dict[str, Any]:
     """End the session ``release_id`` names on ``engine`` (hang-up) under the current profile scope:
     ``{"outcome", "usage"}`` (``live.RELEASE_*``). An engine with nothing to release answers
     ``unknown``. Raises ``ValueError`` for an unknown engine."""
-    row = LIVE_ENGINES.get(normalize_voice_chat_mode(engine) or "")
+    normalized = normalize_voice_chat_mode(engine) or ""
+    if normalized in (AUTO_MODE, CHAINED_MODE):
+        # A chained conversation holds no vendor session to release.
+        return {"outcome": live.RELEASE_UNKNOWN, "usage": None}
+    row = LIVE_ENGINES.get(normalized)
     if row is None:
         raise ValueError(f"unknown live voice engine: {engine!r}")
     return row.release(release_id) if row.release and release_id else {"outcome": live.RELEASE_UNKNOWN, "usage": None}

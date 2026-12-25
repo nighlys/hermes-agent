@@ -601,6 +601,64 @@ def _take_live_session(wav_path: str) -> Any:
         return _LIVE_SESSIONS.pop(wav_path, None)
 
 
+def _smart_turn_config() -> dict:
+    """``voice.smart_turn`` section ({} when unset/malformed). Fail-closed to off."""
+    with suppress(Exception):
+        cfg = _voice_config().get("smart_turn")
+        return cfg if isinstance(cfg, dict) else {}
+    return {}
+
+
+def _smart_turn_enabled(cfg: dict) -> bool:
+    return str(cfg.get("enabled", "")).strip().lower() in ("1", "true", "yes", "on")
+
+
+def _smart_turn_verdict(pcm16k: bytes, cfg: dict) -> Optional[bool]:
+    """Ask the htpc Smart Turn sidecar whether the turn sounds finished.
+
+    Returns True (complete), False (incomplete), or None (unavailable — caller
+    must fail open to the plain silence rule). Never raises; never blocks the
+    audio callback (the caller runs this off-thread). Token via secret scope.
+    """
+    try:
+        import base64
+
+        import requests
+
+        from agent.secret_scope import get_secret
+
+        url = str(cfg.get("url") or "").strip().rstrip("/") + "/verdict"
+        if not url.startswith("http"):
+            return None
+        token = ""
+        with suppress(Exception):
+            token = str(get_secret("SMARTTURN_TOKEN") or "").strip()
+        headers = {"Content-Type": "application/json"}
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
+        timeout = float(cfg.get("timeout_seconds") or 2.0)
+        resp = requests.post(
+            url,
+            headers=headers,
+            json={"audio_b64": base64.b64encode(pcm16k).decode()},
+            timeout=timeout,
+        )
+        if resp.status_code != 200:
+            logger.debug("Smart Turn verdict HTTP %s", resp.status_code)
+            return None
+        data = resp.json()
+        verdict = str(data.get("verdict") or "").upper()
+        if verdict == "COMPLETE":
+            return True
+        if verdict == "INCOMPLETE":
+            return False
+        prob = data.get("probability")
+        return bool(prob is not None and float(prob) > 0.5)
+    except Exception:
+        logger.debug("Smart Turn verdict unavailable", exc_info=True)
+        return None
+
+
 class _RecorderBase:
     """Lock, recording flag, start time and live RMS shared by both recorder backends."""
 
@@ -737,6 +795,13 @@ class AudioRecorder(_RecorderBase):
         # Hard cap, wired from voice.max_recording_seconds by the CLI before each recording; 0 = none.
         self._max_recording_seconds: float = 0.0
         self._peak_rms: int = 0  # for the speech-presence check in stop()
+        # Smart Turn gate (voice.smart_turn): when enabled, a silence trip runs the
+        # semantic verdict off-thread instead of stopping blind. _st_checking
+        # dedupes concurrent checks; _st_hold_until caps total hold extension.
+        self._st_cfg: dict = {}
+        self._st_checking: bool = False
+        self._st_hold_until: float = 0.0
+        self._st_verdict_done: bool = False
         self._reset_detection_state()
 
     def _reset_detection_state(self) -> None:
@@ -765,6 +830,7 @@ class AudioRecorder(_RecorderBase):
                 self._silence_start = 0.0
             else:
                 # Resumed speech mirrors initial detection: track, tolerate dips, confirm.
+                self._st_verdict_done = False  # a held turn that resumes must re-check
                 self._resume_dip_start = 0.0
                 if self._resume_start == 0.0:
                     self._resume_start = now
@@ -789,12 +855,25 @@ class AudioRecorder(_RecorderBase):
 
     def _should_auto_stop(self, rms: int, now: float) -> bool:
         """Spoke then silent for ``_silence_duration``; no speech for ``_max_wait``;
-        or the hard cap elapsed (independent of speech)."""
+        or the hard cap elapsed (independent of speech).
+
+        Smart Turn (``voice.smart_turn.enabled``): a silence trip does not stop
+        immediately — it asks the sidecar whether the turn sounds finished. An
+        INCOMPLETE verdict resets the silence clock and holds recording open,
+        capped by ``max_hold_seconds`` (default 30 s from first hold) and by the
+        existing hard recording cap, so it can never record forever. Any
+        sidecar failure fails open to the plain silence rule.
+        """
         elapsed = now - self._start_time
         if self._has_spoken and rms <= self._silence_threshold:
             if self._silence_start == 0.0:
                 self._silence_start = now
             elif now - self._silence_start >= self._silence_duration:
+                if _smart_turn_enabled(self._st_cfg):
+                    if self._st_verdict_done:
+                        logger.info("Smart Turn: complete (cached), auto-stopping")
+                        return True
+                    return self._smart_turn_gate(now)
                 logger.info("Silence detected (%.1fs), auto-stopping", self._silence_duration)
                 return True
         elif not self._has_spoken and elapsed >= self._max_wait:
@@ -803,6 +882,47 @@ class AudioRecorder(_RecorderBase):
         if self._max_duration_reached(elapsed):
             logger.info("Max recording length reached (%.0fs), auto-stopping", self._max_recording_seconds)
             return True
+        return False
+
+    def _smart_turn_gate(self, now: float) -> bool:
+        """Silence tripped: consult Smart Turn off-thread. True = stop now."""
+        if self._st_checking:
+            return False  # verdict already in flight; keep recording, re-check next block
+        max_hold = float(self._st_cfg.get("max_hold_seconds") or 30.0)
+        if self._st_hold_until and now >= self._st_hold_until:
+            logger.info("Smart Turn hold cap (%.0fs) reached, auto-stopping", max_hold)
+            return True
+        if not self._st_hold_until:
+            self._st_hold_until = now + max_hold
+        # Snapshot the buffered turn as 16 kHz s16le PCM for the verdict call.
+        # Frames are sounddevice int16 arrays; tobytes() needs no numpy import,
+        # so this works even where the audio extra is unavailable (fail-open).
+        try:
+            if self._sample_rate != SAMPLE_RATE:  # sidecar contract is 16 kHz
+                return True  # unexpected rate: fail open to plain silence stop
+            pcm = b"".join(bytes(f.tobytes()) for f in self._frames)
+        except Exception:
+            return True
+        self._st_checking = True
+
+        def _check() -> None:
+            verdict = _smart_turn_verdict(pcm, self._st_cfg)
+            with self._lock:
+                self._st_checking = False
+                if verdict is False:  # incomplete: hold the turn open
+                    self._silence_start = time.monotonic()
+                    logger.info("Smart Turn: turn incomplete, holding open")
+                elif verdict is True:
+                    self._silence_start = 0.0  # re-trip next block -> stop (verdict cached below)
+                    self._st_verdict_done = True
+                    logger.info("Smart Turn: turn complete, stopping")
+                else:  # unavailable: fail open on next trip
+                    self._silence_start = 0.0
+                    logger.info("Smart Turn: unavailable, fail-open to silence rule")
+            if verdict is True:
+                self._fire_silence_callback()
+
+        threading.Thread(target=_check, daemon=True).start()
         return False
 
     def _fire_silence_callback(self) -> None:
@@ -900,6 +1020,10 @@ class AudioRecorder(_RecorderBase):
             self._frames = []
             self._start_time = time.monotonic()
             self._reset_detection_state()
+            self._st_cfg = _smart_turn_config()  # re-read per recording (hot config)
+            self._st_checking = False
+            self._st_hold_until = 0.0
+            self._st_verdict_done = False
             self._peak_rms = 0
             self._current_rms = 0
             self._on_silence_stop = on_silence_stop
