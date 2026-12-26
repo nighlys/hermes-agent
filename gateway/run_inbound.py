@@ -816,7 +816,7 @@ class GatewayInboundMixin(
         a demotion, or an interrupt — the ended turn lets the FIFO run the follow-up next)."""
         from gateway.run import _AGENT_PENDING_SENTINEL
         superseded = self._clarify_takeover(event, _quick_key)
-        mode = "interrupt" if superseded else self._effective_busy_input_mode(source)
+        mode = "interrupt" if superseded else self._effective_busy_input_mode(source, _quick_key)
         if (mode == "interrupt" and not superseded and not getattr(event, "internal", False)
                 and not event.get_command() and (self._hm_text_only(event) or event.message_type == MessageType.VOICE)
                 and self._hm_in_telegram_grace(event, source, _quick_key)):
@@ -826,7 +826,7 @@ class GatewayInboundMixin(
         adapter = self._delivery_adapter_for(source)
         if (self._draining or adapter is None or running_agent is None or running_agent is _AGENT_PENDING_SENTINEL
                 or (event.message_type == MessageType.TEXT and mode != "steer" and not superseded
-                    and self._effective_busy_text_mode(source) == "queue")):
+                    and self._effective_busy_text_mode(source, _quick_key) == "queue")):
             return False
         outcome = await self._resolve_busy_steer_or_redirect(event, _quick_key, mode, running_agent)
         note_busy_outcome(event, outcome)
@@ -851,7 +851,7 @@ class GatewayInboundMixin(
             return _result
 
         effective_busy_input_mode = ("interrupt" if self._clarify_takeover(event, _quick_key)
-                                     else self._effective_busy_input_mode(source))
+                                     else self._effective_busy_input_mode(source, _quick_key))
         if self._hm_busy_telegram_grace_queue(event, source, _quick_key, effective_busy_input_mode):
             return None
 

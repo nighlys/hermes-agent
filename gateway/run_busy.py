@@ -1231,7 +1231,7 @@ class GatewayBusySessionMixin:
             await self._route_plaintext_approval_while_busy(event, session_key)
             return True
 
-        effective_mode = self._effective_busy_input_mode(event.source)
+        effective_mode = self._effective_busy_input_mode(event.source, session_key)
         if self._draining:  # gateway restarting/stopping
             await self._send_busy_drain_notice(event, session_key, effective_mode)
             return True
@@ -1253,7 +1253,7 @@ class GatewayBusySessionMixin:
             return True
         if (
             event.message_type == MessageType.TEXT
-            and self._effective_busy_text_mode(event.source) == "queue"
+            and self._effective_busy_text_mode(event.source, session_key) == "queue"
             and effective_mode != "steer"
         ):
             return False

@@ -562,13 +562,15 @@ class GatewayConfigLoadersMixin:
         modes = getattr(self, attr + "s_by_profile", None)
         return modes.get(profile_name, fallback) if isinstance(modes, dict) else fallback
 
-    def _effective_busy_input_mode(self, source: SessionSource) -> str:
-        """Resolve busy input mode from the routed profile startup snapshot."""
-        return self._effective_busy_mode(source, "_busy_input_mode")
+    def _effective_busy_input_mode(self, source: SessionSource, session_key: Optional[str] = None) -> str:
+        """Busy input for *source*: its session override (``session_busy_mode``), else the profile snapshot."""
+        from gateway.session_busy_mode import effective_busy_input_mode as _session_effective
+        return _session_effective(self, source, session_key)
 
-    def _effective_busy_text_mode(self, source: SessionSource) -> str:
-        """Resolve legacy busy text mode from the routed profile snapshot."""
-        return self._effective_busy_mode(source, "_busy_text_mode")
+    def _effective_busy_text_mode(self, source: SessionSource, session_key: Optional[str] = None) -> str:
+        """Busy text for *source*: derived from the same session override, else the profile snapshot."""
+        from gateway.session_busy_mode import effective_busy_text_mode as _session_effective_text
+        return _session_effective_text(self, source, session_key)
 
     @staticmethod
     def _warn_unparsable_timeout(cfg_key: str, raw: object, default: float) -> None:

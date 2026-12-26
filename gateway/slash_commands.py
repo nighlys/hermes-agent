@@ -45,12 +45,6 @@ _ROLLBACK_SKIP_LINES = (("skipped_user_edits", "gateway.rollback.kept_user_edits
                         ("skipped_oversize", "gateway.rollback.kept_oversize"),
                         ("failed_deletes", "gateway.rollback.failed_deletes"))
 
-# /busy input modes -> (status-card behavior key, set-confirmation behavior key); text via t().
-_BUSY_MODE_BEHAVIOR = {
-    "queue": ("gateway.busy.behavior_queue_short", "gateway.busy.behavior_queue_long"),
-    "steer": ("gateway.busy.behavior_steer_short", "gateway.busy.behavior_steer_long"),
-    "interrupt": ("gateway.busy.behavior_interrupt_short", "gateway.busy.behavior_interrupt_long"),
-}
 
 # /diff argument -> diff mode (unknown args leave the mode unchanged).
 _DIFF_MODE_BY_ARG = {**dict.fromkeys(("staged", "--staged", "cached", "--cached"), "staged"),
@@ -1339,37 +1333,9 @@ class GatewaySlashCommandsMixin(
             return f"{description}\n" + t("gateway.verbose.save_failed", error=e)
 
     async def _handle_busy_command(self, event: MessageEvent) -> str | EphemeralReply:
-        """Handle /busy — control what happens when messaging while Hermes is working."""
-        from gateway.session_setting_commands import local_live, session_busy_mode
-        arg = event.get_command_args().strip().lower()
-        live = local_live(self, event.source)
-        if not arg or arg == "status":
-            mode = session_busy_mode(self, live) if live is not None else self._effective_busy_input_mode(event.source)
-            behavior = t(_BUSY_MODE_BEHAVIOR.get(mode, _BUSY_MODE_BEHAVIOR["interrupt"])[0])
-            return EphemeralReply(t("gateway.busy.status", mode=mode, behavior=behavior))
-        if arg not in _BUSY_MODE_BEHAVIOR:
-            return EphemeralReply(t("gateway.busy.unknown_mode", arg=arg))
-
-        # Persist before mutate
-        from cli import save_config_value
-        if not save_config_value("display.busy_input_mode", arg):
-            return EphemeralReply(t("gateway.busy.save_failed"))
-        if live is not None:
-            live.busy_input_mode = arg  # the frozen session does not re-read config.yaml
-        profile_name = self._busy_profile_name_for_source(event.source)
-        if profile_name:
-            from gateway.run import _load_gateway_config
-            self._snapshot_profile_busy_modes(profile_name, _load_gateway_config())
-        else:
-            self._busy_input_mode = arg
-            # busy_input_mode is also the source of truth for the text mode — re-derive it so the
-            # adapter refresh below doesn't keep a stale value and keep interrupting.
-            self._busy_text_mode = self._load_busy_text_mode()
-
-        adapter = self._delivery_adapter_for(event.source)
-        if adapter is not None:
-            adapter._busy_text_mode = self._effective_busy_text_mode(event.source)
-        return EphemeralReply(t("gateway.busy.set", mode=arg, behavior=t(_BUSY_MODE_BEHAVIOR[arg][1])))
+        """Handle /busy — see ``gateway.slash_busy.handle_busy_command``."""
+        from gateway.slash_busy import handle_busy_command
+        return await handle_busy_command(self, event)
 
     async def _handle_footer_command(self, event: MessageEvent) -> str:
         """Handle /footer command — toggle the runtime-metadata footer."""
