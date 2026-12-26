@@ -11,6 +11,10 @@ process-wide fallback every other chat inherits. These tests pin:
   ``_effective_busy_text_mode``) honour the override for that session key
   only, and fall back to the profile snapshot when there is none.
 - ``/busy status`` in the scoped session reports the session's own mode.
+- The choice persists on the routing entry (``SessionEntry.busy_input_mode``):
+  a fresh store + fresh live session after a simulated restart still
+  resolves the topic's queue (and only the topic's), the global snapshot is
+  untouched, and a reset clears it.
 - A live-less runner keeps the previous global behaviour (existing
   ``test_busy_command.py`` contract).
 """
@@ -189,3 +193,146 @@ class TestBusyPriorityPathHonoursOverride:
         assert await runner._handle_message(event) is None
         agent.interrupt.assert_not_called()
         agent.steer.assert_not_called()
+
+
+def _store_factory(tmp_path, monkeypatch):
+    """SessionStores over a shared dir, without SQLite (JSONL routing index)."""
+
+    def _raise(*args, **kwargs):
+        raise RuntimeError("SQLite disabled in test")
+
+    import persistence_assembly
+
+    monkeypatch.setattr(persistence_assembly, "open_persistence", _raise)
+
+    def _make():
+        from gateway.config import GatewayConfig
+        from gateway.session import SessionStore
+
+        store = SessionStore(sessions_dir=tmp_path, config=GatewayConfig())
+        assert store.persistence is None
+        return store
+
+    return _make
+
+
+def _topic_source(thread_id="4242"):
+    source = _make_event("x").source
+    source.thread_id = thread_id
+    return source
+
+
+class TestBusyModePersistence:
+    """The persisted copy must survive a simulated gateway restart."""
+
+    def test_persisted_busy_mode_survives_restart(self, tmp_path, monkeypatch):
+        from gateway.session import SessionEntry
+
+        make = _store_factory(tmp_path, monkeypatch)
+        store = make()
+        entry = store.get_or_create_session(_topic_source())
+        key = entry.session_key
+        assert store.set_session_busy_mode(key, "queue") is True
+        assert store.get_session_busy_mode(key) == "queue"
+
+        # Simulated restart: brand-new store over the same dir.
+        store2 = make()
+        assert store2.get_session_busy_mode(key) == "queue"
+        # The routing entry itself carries it verbatim through to_dict/from_dict.
+        data = store2.lookup_by_session_key(key).to_dict()
+        assert data["busy_input_mode"] == "queue"
+        assert SessionEntry.from_dict(data).busy_input_mode == "queue"
+        # Invalid stored values never revive as a mode.
+        data["busy_input_mode"] = "bogus"
+        assert SessionEntry.from_dict(data).busy_input_mode is None
+
+    def test_persisted_override_resolves_without_live_session(
+        self, tmp_path, monkeypatch
+    ):
+        make = _store_factory(tmp_path, monkeypatch)
+        store = make()
+        entry = store.get_or_create_session(_topic_source())
+        key = entry.session_key
+        assert store.set_session_busy_mode(key, "queue") is True
+
+        # Fresh runner + fresh store, and NO live session for the lane: the
+        # first busy decision after a restart must still see queue, from the
+        # persisted copy alone. The root lane (no entry) keeps the snapshot.
+        runner = _make_runner(busy_mode="interrupt")
+        runner.session_store = make()
+        runner.session_authority = SimpleNamespace(
+            sessions={}, logical_owner=lambda sid: sid
+        )
+        source = _topic_source()
+        assert runner._effective_busy_input_mode(source, key) == "queue"
+        assert runner._effective_busy_text_mode(source, key) == "queue"
+        assert runner._effective_busy_input_mode(source, ROOT_KEY) == "interrupt"
+        assert runner._busy_input_mode == "interrupt"
+
+    def test_busy_command_persists_then_publishes_live(self, tmp_path, monkeypatch):
+        import asyncio
+
+        make = _store_factory(tmp_path, monkeypatch)
+        store = make()
+        entry = store.get_or_create_session(_topic_source())
+        key = entry.session_key
+        live = _live(key)
+        runner = _make_runner(busy_mode="interrupt")
+        runner.session_store = store
+        runner.session_authority = SimpleNamespace(
+            sessions={entry.session_id: live}, logical_owner=lambda sid: sid
+        )
+        runner.session_store.peek_session_id = lambda k: {key: entry.session_id}.get(k)
+        runner._session_key_for_source = lambda source: key
+
+        async def run():
+            result = await runner._handle_busy_command(_make_event("/busy queue"))
+            assert "queue" in str(result).lower()
+            assert live.busy_input_mode == "queue"
+            # Durable copy written, global untouched.
+            assert store.get_session_busy_mode(key) == "queue"
+            assert runner._busy_input_mode == "interrupt"
+            assert runner._busy_text_mode == "interrupt"
+            # Persisted copy survives a fresh store (the restart), and a live-less
+            # fresh runner resolves it for the topic key only.
+            fresh = _make_runner(busy_mode="interrupt")
+            fresh.session_store = make()
+            fresh.session_authority = SimpleNamespace(
+                sessions={}, logical_owner=lambda sid: sid
+            )
+            assert fresh._effective_busy_input_mode(_topic_source(), key) == "queue"
+            assert (
+                fresh._effective_busy_input_mode(_topic_source(), ROOT_KEY)
+                == "interrupt"
+            )
+
+        asyncio.run(run())
+
+    def test_reset_clears_persisted_busy_mode(self, tmp_path, monkeypatch):
+        make = _store_factory(tmp_path, monkeypatch)
+        store = make()
+        entry = store.get_or_create_session(_topic_source())
+        key = entry.session_key
+        assert store.set_session_busy_mode(key, "queue") is True
+        store.reset_session(key)
+        assert store.get_session_busy_mode(key) is None
+        assert make().get_session_busy_mode(key) is None
+
+    def test_set_busy_mode_without_entry_is_false_and_clearable(
+        self, tmp_path, monkeypatch
+    ):
+        make = _store_factory(tmp_path, monkeypatch)
+        store = make()
+        assert store.set_session_busy_mode(TOPIC_KEY, "queue") is False
+        entry = store.get_or_create_session(_topic_source())
+        key = entry.session_key
+        assert store.set_session_busy_mode(key, "queue") is True
+        # Re-setting the same mode is a no-op False, but still readable back.
+        assert store.set_session_busy_mode(key, "queue") is False
+        assert store.get_session_busy_mode(key) == "queue"
+        assert store.set_session_busy_mode(key, None) is True
+        assert store.get_session_busy_mode(key) is None
+        # An invalid mode clears rather than persisting garbage.
+        assert store.set_session_busy_mode(key, "queue") is True
+        store.set_session_busy_mode(key, "bogus")
+        assert store.get_session_busy_mode(key) is None

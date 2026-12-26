@@ -29,6 +29,17 @@ def session_busy_mode(runner, live):
     value = getattr(live, 'busy_input_mode', None)
     if value in ('interrupt', 'steer', 'queue'):
         return value
+    # After a restart only the persisted routing-entry copy is set until this
+    # session's next turn mounts the live one: it is still the session's mode.
+    store = getattr(runner, 'session_store', None)
+    getter = getattr(store, 'get_session_busy_mode', None) if store is not None else None
+    if getter is not None:
+        try:
+            persisted = getter(live.route)
+        except Exception:  # health: allow BLE001 -- a preference read must never fail the busy decision
+            persisted = None
+        if persisted in ('interrupt', 'steer', 'queue'):
+            return persisted
     from gateway.session_policy import policy_for_source
     policy = policy_for_source(runner, live.source)
     # Main's TUI defaulted to ``queue`` (``ui-tui/src/app/useConfigSync.ts`` TUI_BUSY_DEFAULT): in a

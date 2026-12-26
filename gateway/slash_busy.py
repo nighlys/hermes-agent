@@ -5,8 +5,10 @@ with a live ``LiveSession`` takes the mode session-scoped only
 (``gateway.session_busy_mode``) -- no config write, no process-wide
 fallback flip -- so a dedicated-topic lane (e.g. a receipt-forwarding
 Telegram DM topic) can queue follow-ups while every other chat keeps
-interrupting. Local sessions and live-less runners (bare test doubles)
-keep the previous global persist-then-mutate path.
+interrupting. The choice is persisted on the lane's routing entry
+(``SessionEntry.busy_input_mode``) before it is published live, so it
+survives a gateway restart. Local sessions and live-less runners (bare
+test doubles) keep the previous global persist-then-mutate path.
 """
 
 from __future__ import annotations

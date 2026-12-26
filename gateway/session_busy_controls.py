@@ -134,9 +134,27 @@ async def busy_config(connection, ref, params, *, write=False):
     live = authority.sessions[ref.session_id]
     if write:
         # UI negotiation is not a settings write and must not rebuild frozen
-        # launch policy, toolsets, history, or the retained AIAgent.
+        # launch policy, toolsets, history, or the retained AIAgent. Persist the
+        # lane preference first (routing entry, off the loop like /yolo's copy),
+        # then publish it live; a failed persist refuses the change rather than
+        # keeping a silently ephemeral value.
+        store = getattr(authority.runner, 'session_store', None)
+        setter = getattr(store, 'set_session_busy_mode', None) if store is not None else None
+        if setter is not None:
+            persisted = await asyncio.to_thread(setter, live.route, params['value'])
+            if not persisted:
+                current = await asyncio.to_thread(store.get_session_busy_mode, live.route)
+                if current != params['value']:
+                    raise AuthorityRefusal('storage_unavailable')
         live.busy_input_mode = params['value']
     value = getattr(live, 'busy_input_mode', None)
+    if value is None:
+        # After a restart only the persisted copy is set until this lane's next
+        # turn mounts it: still the session's mode.
+        store = getattr(authority.runner, 'session_store', None)
+        getter = getattr(store, 'get_session_busy_mode', None) if store is not None else None
+        if getter is not None:
+            value = await asyncio.to_thread(getter, live.route)
     if value is None:
         from gateway.session_policy import policy_for_source
         policy = policy_for_source(authority.runner, live.source)

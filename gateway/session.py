@@ -562,6 +562,11 @@ class SessionEntry:
     # None means nobody toggled it (new, branched, reset, migrated, cron entries, and every conversation
     # boundary, ``_clear_session_boundary_security_state``), so the session's launch policy applies.
     yolo: Optional[bool] = None
+    # Gateway ``/busy`` routing preference for this lane. Tri-state like ``yolo`` (the persisted
+    # copy of the messaging session override in ``gateway.session_busy_mode``): a valid mode is an
+    # explicit per-session choice that survives a restart; None means nobody chose one, so the
+    # profile/global busy policy applies. A reset/switch publishes a fresh entry without it.
+    busy_input_mode: Optional[str] = None
 
     # Fields (de)serialized verbatim, in wire order (``from_dict`` reads them with
     # ``data.get(name, <dataclass default>)``), split around the three ISO-datetime/token keys.
@@ -599,6 +604,8 @@ class SessionEntry:
                 result["prompt_pin"] = pin
         if self.transport_profile:
             result["transport_profile"] = self.transport_profile
+        if self.busy_input_mode in ("interrupt", "steer", "queue"):
+            result["busy_input_mode"] = self.busy_input_mode
         if self.origin:
             result["origin"] = self.origin.to_dict()
         return result
@@ -644,6 +651,7 @@ class SessionEntry:
             model_override=sanitize_model_override(data.get("model_override")),
             prompt_pin=sanitize_prompt_pin(data.get("prompt_pin")),
             transport_profile=transport_profile if isinstance(transport_profile, str) and transport_profile else None,
+            busy_input_mode=data.get("busy_input_mode") if data.get("busy_input_mode") in ("interrupt", "steer", "queue") else None,
             **plain,
         )
 
@@ -1378,6 +1386,31 @@ class SessionStore(
         with self._lock:
             entry = self._entries.get(session_key)
             return dict(entry.model_override) if entry and entry.model_override else None
+
+    def set_session_busy_mode(self, session_key: str, mode: Optional[str]) -> bool:
+        """Persist this lane's /busy preference (None clears it back to the profile policy).
+
+        False when the key has no entry yet or the value is unchanged; an invalid mode clears
+        rather than persisting garbage. Deliberately does not advance ``updated_at`` (see
+        ``set_session_metadata``), so setting it does not make an idle lane look fresh.
+        """
+        cleaned = mode if mode in ("interrupt", "steer", "queue") else None
+
+        def _apply(entry: SessionEntry) -> bool:
+            if entry.busy_input_mode == cleaned:
+                return False
+            entry.busy_input_mode = cleaned
+            return True
+
+        return self._update_entry_metadata(session_key, _apply)
+
+    def get_session_busy_mode(self, session_key: str) -> Optional[str]:
+        """Return this lane's persisted /busy preference for *session_key*, if any."""
+        self._ensure_loaded()
+        with self._lock:
+            entry = self._entries.get(session_key)
+            value = entry.busy_input_mode if entry is not None else None
+        return value if value in ("interrupt", "steer", "queue") else None
 
     def reset_session(self, session_key: str, display_name: Optional[str] = None) -> Optional[SessionEntry]:
         """Force reset a session, creating a new session ID."""
