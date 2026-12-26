@@ -336,3 +336,52 @@ class TestBusyModePersistence:
         assert store.set_session_busy_mode(key, "queue") is True
         store.set_session_busy_mode(key, "bogus")
         assert store.get_session_busy_mode(key) is None
+
+    def test_first_message_busy_command_materializes_entry(self, tmp_path, monkeypatch):
+        """A command-only first /busy (no entry, no live session) must still scope.
+
+        Regression: without materialization the scoped write refused (no routing
+        entry) and the handler silently flipped the GLOBAL busy mode -- every
+        chat queued, not just the topic. The handler must create the entry from
+        the normalized source first (the /yolo pattern) and never write config.
+        """
+        import asyncio
+
+        make = _store_factory(tmp_path, monkeypatch)
+        store = make()  # NOTE: no get_or_create_session call -- no entry yet.
+        runner = _make_runner(busy_mode="interrupt")
+        runner.session_store = store
+        runner.session_authority = SimpleNamespace(
+            sessions={}, logical_owner=lambda sid: sid
+        )
+        runner._session_key_for_source = (
+            lambda source: store._generate_session_key(source)
+        )
+        saves = []
+        monkeypatch.setattr(
+            "cli.save_config_value", lambda k, v: saves.append((k, v)) or True
+        )
+
+        async def run():
+            source = _topic_source()
+            event = _make_event("/busy queue")
+            event.source = source
+            result = await runner._handle_busy_command(event)
+            assert "queue" in str(result).lower()
+            key = runner._session_key_for_source(source)
+            # Entry materialized, preference persisted, global untouched.
+            assert store.lookup_by_session_key(key) is not None
+            assert store.get_session_busy_mode(key) == "queue"
+            assert saves == []
+            assert runner._busy_input_mode == "interrupt"
+            assert runner._busy_text_mode == "interrupt"
+            # And it resolves for the topic key only, from a fresh store.
+            fresh = _make_runner(busy_mode="interrupt")
+            fresh.session_store = make()
+            fresh.session_authority = SimpleNamespace(
+                sessions={}, logical_owner=lambda sid: sid
+            )
+            assert fresh._effective_busy_input_mode(source, key) == "queue"
+            assert fresh._effective_busy_input_mode(source, ROOT_KEY) == "interrupt"
+
+        asyncio.run(run())
