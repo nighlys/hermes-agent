@@ -129,7 +129,7 @@ class TestSessionBusyOverrideResolution:
 
 class TestBusyCommandSessionScoping:
     @pytest.mark.asyncio
-    async def test_busy_queue_scopes_to_session_only(self, monkeypatch):
+    async def test_busy_queue_session_flag_scopes_to_session_only(self, monkeypatch):
         runner = _make_runner(busy_mode="interrupt")
         live = _live(TOPIC_KEY)
         _wire_authority(runner, {"s1": live}, {TOPIC_KEY: "s1"})
@@ -137,7 +137,7 @@ class TestBusyCommandSessionScoping:
         monkeypatch.setattr(
             "cli.save_config_value", lambda k, v: saves.append((k, v)) or True
         )
-        event = _make_event("/busy queue")
+        event = _make_event("/busy queue --session")
         result = await runner._handle_busy_command(event)
         assert "queue" in str(result).lower()
         assert live.busy_input_mode == "queue"
@@ -145,6 +145,36 @@ class TestBusyCommandSessionScoping:
         assert saves == []
         assert runner._busy_input_mode == "interrupt"
         assert runner._busy_text_mode == "interrupt"
+
+    @pytest.mark.asyncio
+    async def test_plain_busy_queue_is_global_even_with_live_session(
+        self, monkeypatch
+    ):
+        """Plain /busy = the original global behaviour, live session or not."""
+        import gateway.run as gateway_run
+
+        runner = _make_runner(busy_mode="interrupt")
+        runner._busy_text_mode = "interrupt"
+        live = _live(TOPIC_KEY)
+        _wire_authority(runner, {"s1": live}, {TOPIC_KEY: "s1"})
+        saves = []
+        monkeypatch.setattr(
+            "cli.save_config_value", lambda k, v: saves.append((k, v)) or True
+        )
+        monkeypatch.setattr(
+            gateway_run,
+            "_load_gateway_config",
+            lambda: {"display": {"busy_input_mode": "queue"}},
+        )
+        monkeypatch.delenv("HERMES_GATEWAY_BUSY_TEXT_MODE", raising=False)
+        monkeypatch.delenv("HERMES_GATEWAY_BUSY_INPUT_MODE", raising=False)
+        result = await runner._handle_busy_command(_make_event("/busy queue"))
+        assert "queue" in str(result).lower()
+        assert saves == [("display.busy_input_mode", "queue")]
+        assert runner._busy_input_mode == "queue"
+        assert runner._busy_text_mode == "queue"
+        # The session override was NOT set: the global path owns this change.
+        assert getattr(live, "busy_input_mode", None) is None
 
     @pytest.mark.asyncio
     async def test_busy_status_reports_session_override(self, monkeypatch):
@@ -163,6 +193,28 @@ class TestBusyCommandSessionScoping:
         assert set_session_busy_mode(runner, source, "queue", TOPIC_KEY) is True
         assert live.busy_input_mode == "queue"
         assert set_session_busy_mode(runner, source, "bogus", TOPIC_KEY) is False
+
+    @pytest.mark.asyncio
+    async def test_busy_session_flag_on_local_session_is_live_only(self, monkeypatch):
+        """Local lane + --session: live value only, never the global config."""
+        from gateway.session import SessionSource as _Source
+
+        runner = _make_runner(busy_mode="interrupt")
+        source = _Source(
+            platform=Platform.LOCAL, user_id="u1", chat_id="local-x", chat_type="dm"
+        )
+        live = SimpleNamespace(route="agent:main:local:dm:local-x", source=source)
+        runner.session_authority = SimpleNamespace(sessions={"local-x": live})
+        saves = []
+        monkeypatch.setattr(
+            "cli.save_config_value", lambda k, v: saves.append((k, v)) or True
+        )
+        event = MessageEvent(text="/busy queue --session", source=source)
+        result = await runner._handle_busy_command(event)
+        assert "queue" in str(result).lower()
+        assert live.busy_input_mode == "queue"
+        assert saves == []
+        assert runner._busy_input_mode == "interrupt"
 
 
 class TestBusyPriorityPathHonoursOverride:
@@ -286,7 +338,9 @@ class TestBusyModePersistence:
         runner._session_key_for_source = lambda source: key
 
         async def run():
-            result = await runner._handle_busy_command(_make_event("/busy queue"))
+            result = await runner._handle_busy_command(
+                _make_event("/busy queue --session")
+            )
             assert "queue" in str(result).lower()
             assert live.busy_input_mode == "queue"
             # Durable copy written, global untouched.
@@ -338,7 +392,7 @@ class TestBusyModePersistence:
         assert store.get_session_busy_mode(key) is None
 
     def test_first_message_busy_command_materializes_entry(self, tmp_path, monkeypatch):
-        """A command-only first /busy (no entry, no live session) must still scope.
+        """A command-only first /busy --session (no entry, no live) must still scope.
 
         Regression: without materialization the scoped write refused (no routing
         entry) and the handler silently flipped the GLOBAL busy mode -- every
@@ -364,7 +418,7 @@ class TestBusyModePersistence:
 
         async def run():
             source = _topic_source()
-            event = _make_event("/busy queue")
+            event = _make_event("/busy queue --session")
             event.source = source
             result = await runner._handle_busy_command(event)
             assert "queue" in str(result).lower()

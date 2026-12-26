@@ -1,23 +1,26 @@
 """The ``/busy`` slash command, extracted from ``slash_commands``.
 
-Behaviour is unchanged except for one scoping rule: a messaging session
-takes the mode session-scoped only (``gateway.session_busy_mode``) -- no
-config write, no process-wide fallback flip -- so a dedicated-topic lane
-(e.g. a receipt-forwarding Telegram DM topic) can queue follow-ups while
-every other chat keeps interrupting. The choice is persisted on the
-lane's routing entry (``SessionEntry.busy_input_mode``) before it is
-published live, so it survives a gateway restart. A first-message
-``/busy`` has no routing entry yet, so the handler materializes one from
-the (topic-normalized) source first, exactly like ``/yolo`` -- without
-that, the scoped write has no home and the command would silently fall
-through to the global path. Local sessions and live-less runners (bare
-test doubles) keep the previous global persist-then-mutate path.
+Plain ``/busy <mode>`` keeps its original global behaviour on every
+surface (config persist, process fallback, live local session). The
+per-session variant is the explicit ``/busy <mode> --session`` hook --
+the ``/model`` flag convention -- for lanes that must differ from the
+global default (e.g. a receipt-forwarding Telegram DM topic queuing
+while every other chat interrupts). Session-scoped here means
+``gateway.session_busy_mode``: no config write, no process-wide fallback
+flip; the choice is persisted on the lane's routing entry
+(``SessionEntry.busy_input_mode``) before it is published live, so it
+survives a gateway restart. A first-message ``/busy --session`` has no
+routing entry yet, so the handler materializes one from the
+(topic-normalized) source first, exactly like ``/yolo``. Local sessions
+take the mode live-only. Live-less runners (bare test doubles) keep the
+previous global path.
 """
 
 from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from typing import Any
 
 from gateway.platforms.base import EphemeralReply
@@ -38,10 +41,20 @@ _BUSY_MODE_BEHAVIOR = {
 
 
 async def handle_busy_command(runner: Any, event: MessageEvent) -> str | EphemeralReply:
-    """Handle /busy — control what happens when messaging while Hermes is working."""
+    """Handle /busy — control what happens when messaging while Hermes is working.
+
+    Plain ``/busy <mode>`` is global (the original behaviour, every
+    surface). ``/busy <mode> --session`` is the per-session hook: only
+    this lane takes the mode (``gateway.session_busy_mode``).
+    """
     from gateway.session_setting_commands import local_live, session_busy_mode
 
-    arg = event.get_command_args().strip().lower()
+    # Telegram/iOS auto-convert ``--`` to an em/en dash -- normalize before the
+    # flag keyword, exactly as /model's flag parser does.
+    raw = re.sub(r"[\u2012\u2013\u2014\u2015](session)", r"--\1", event.get_command_args())
+    tokens = raw.strip().lower().split()
+    session_scoped = "--session" in tokens
+    arg = " ".join(tok for tok in tokens if tok != "--session").strip()
     live = local_live(runner, event.source)
     # Messaging lanes key their override by the topic-normalized source (Telegram
     # DM topic recovery), so a command-only first message lands under the same
@@ -73,27 +86,32 @@ async def handle_busy_command(runner: Any, event: MessageEvent) -> str | Ephemer
     if arg not in _BUSY_MODE_BEHAVIOR:
         return EphemeralReply(t("gateway.busy.unknown_mode", arg=arg))
 
-    # Messaging lane: session-scoped only (see module docstring). A first-message
-    # /busy has no routing entry yet; materialize it (like /yolo) so the durable
-    # write has a home -- otherwise set_session_busy_mode refuses and this would
-    # silently fall through to the global path below.
-    if live is None and getattr(runner, "session_store", None) is not None:
-        from gateway.session_busy_mode import set_session_busy_mode
-
-        store = runner.session_store
-        if getattr(store, "get_session_busy_mode", None) is not None:
-            # Only a store with the durable setter gets an entry materialized for it;
-            # a bare double keeps the live-only contract below.
-            try:
-                await runner.async_session_store.get_or_create_session(source)
-            except Exception:
-                logger.debug("busy: routing entry materialization failed", exc_info=True)
-        if set_session_busy_mode(runner, source, arg, session_key):
+    # Per-session hook (--session): only this lane takes the mode. A local
+    # session takes it live-only; a messaging lane persists-then-publishes
+    # (materializing its routing entry first, like /yolo, so a command-only
+    # first message has a durable home instead of falling through global).
+    if session_scoped:
+        if live is not None:
+            live.busy_input_mode = arg
             return EphemeralReply(
                 t("gateway.busy.set", mode=arg, behavior=t(_BUSY_MODE_BEHAVIOR[arg][1]))
             )
+        if getattr(runner, "session_store", None) is not None:
+            from gateway.session_busy_mode import set_session_busy_mode
 
-    # Persist before mutate (local sessions and live-less runners keep the global path)
+            store = runner.session_store
+            if getattr(store, "get_session_busy_mode", None) is not None:
+                try:
+                    await runner.async_session_store.get_or_create_session(source)
+                except Exception:
+                    logger.debug("busy: routing entry materialization failed", exc_info=True)
+            if set_session_busy_mode(runner, source, arg, session_key):
+                return EphemeralReply(
+                    t("gateway.busy.set", mode=arg, behavior=t(_BUSY_MODE_BEHAVIOR[arg][1]))
+                )
+        return EphemeralReply(t("gateway.busy.save_failed"))
+
+    # Plain /busy: the original global path, unchanged on every surface.
     from cli import save_config_value
 
     if not save_config_value("display.busy_input_mode", arg):
