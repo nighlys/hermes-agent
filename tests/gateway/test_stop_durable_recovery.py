@@ -232,7 +232,7 @@ async def test_mark_durable_active_turn_cancellation_and_publish_reject_reconcil
     captured: list[Any] = []
     event_late = MessageEvent(text="late", source=source)
 
-    async def _cancel_before_worker(sk: str, *, token=None, expected_session_id=None, cancel_event=None):
+    async def _cancel_before_worker(sk: str, *, token=None, expected_session_id=None, cancel_event=None, **kwargs):
         captured.append((sk, token, expected_session_id, cancel_event))
         raise asyncio.CancelledError
 
@@ -298,7 +298,7 @@ async def test_mark_durable_active_turn_cancellation_and_publish_reject_reconcil
     runner2, store2 = _stop_runner(tmp_path)
     event_committed = MessageEvent(text="committed", source=source)
 
-    async def _write_then_cancel(sk: str, *, token=None, expected_session_id=None, cancel_event=None):
+    async def _write_then_cancel(sk: str, *, token=None, expected_session_id=None, cancel_event=None, **kwargs):
         assert store2.mark_turn_active(sk, token=token, expected_session_id=expected_session_id, cancel_event=cancel_event) == token
         raise asyncio.CancelledError
 

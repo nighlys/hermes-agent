@@ -277,6 +277,7 @@ async def mark_durable_active_turn(
         token = await run_store_setup(
             runner, runner.async_session_store.mark_turn_active,
             session_key, token=pending, expected_session_id=expected_session_id, cancel_event=cancel,
+            retain_activity_clock=bool(getattr(event, "internal", False)),
         )
     except Exception as exc:
         logger.warning("Could not persist active-turn marker for %s: %s", session_key, exc, exc_info=True)

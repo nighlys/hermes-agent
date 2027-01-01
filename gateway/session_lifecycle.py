@@ -278,11 +278,17 @@ class SessionLifecycleMixin(SessionStoreHost):
         *, expected_token: Optional[str] = None,
         expected_session_id: Optional[str] = None,
         cancel_event: Optional[threading.Event] = None,
+        retain_activity_clock: bool = False,
     ) -> bool:
         """Persist the active-turn pair outside ``_lock`` BEFORE publishing it in memory.
         ``cancel_event`` is checked in ``_prepare``; if a prior attempt already wrote a candidate
         before a retry aborted, ``_persist_entry_candidate`` reconciles SQLite to memory before
-        returning False, and once published, ``mark_turn_active`` compensates if cancelled."""
+        returning False, and once published, ``mark_turn_active`` compensates if cancelled.
+
+        ``retain_activity_clock`` (internal turns) writes the marker without advancing the
+        routing ``updated_at``: a marker write is crash bookkeeping, not user activity, and
+        must not make a quiet session look freshly active (touching the clock would re-arm
+        once-per-quiet-spell nudges such as proactivity)."""
         def _prepare(entry: SessionEntry):
             if cancel_event is not None and cancel_event.is_set():
                 return ("abort", None, None)
@@ -293,11 +299,17 @@ class SessionLifecycleMixin(SessionStoreHost):
             candidate = entry.to_dict()
             candidate["active_turn_token"] = token
             candidate["active_turn_started_at"] = _iso(started_at)
-            touched = _now() if started_at is not None else None
+            touched = None if retain_activity_clock else (
+                _now() if started_at is not None else None)
             if touched is not None:
                 # Keeps the legacy 120s startup heuristic working for an older binary during a
                 # rolling downgrade/upgrade window.
                 candidate["updated_at"] = touched.isoformat()
+            elif retain_activity_clock:
+                # Publish the existing clock verbatim: the marker row re-serializes the entry,
+                # so updated_at must be written back unchanged rather than at turn start.
+                candidate["updated_at"] = _iso(entry.updated_at)
+                touched = entry.updated_at
             return ("write", candidate, touched)
 
         def _publish(current: SessionEntry, touched: Optional[datetime]) -> bool:
@@ -317,16 +329,21 @@ class SessionLifecycleMixin(SessionStoreHost):
         self, session_key: str, *, token: Optional[str] = None,
         expected_session_id: Optional[str] = None,
         cancel_event: Optional[threading.Event] = None,
+        retain_activity_clock: bool = False,
     ) -> Optional[str]:
         """Persist exact ownership of the running agent turn; returns the opaque token for
         :meth:`clear_turn_active`. Re-marking replaces the previous token so a stale asynchronous
-        unwind cannot clear a newer turn."""
+        unwind cannot clear a newer turn.
+
+        ``retain_activity_clock`` (internal turns) marks the turn without advancing
+        ``updated_at`` — see :meth:`_persist_turn_marker`."""
         token = token or uuid.uuid4().hex
         # Aware UTC, unlike the local wall clock elsewhere: the next process compares it with
         # epoch transcript timestamps and may run in another zone (DST, container vs unit TZ).
         ok = self._persist_turn_marker(
             session_key, token, datetime.now(UTC),
             expected_session_id=expected_session_id, cancel_event=cancel_event,
+            retain_activity_clock=retain_activity_clock,
         )
         if not ok:
             return None
